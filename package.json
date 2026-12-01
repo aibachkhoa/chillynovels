@@ -1,0 +1,36 @@
+{
+  "name": "chillynovels",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "aibachkhoa.com <contact@aibachkhoa.com>",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@types/redis": "^4.0.11",
+    "@upstash/redis": "^1.35.8",
+    "@vercel/analytics": "^1.6.1",
+    "@vercel/speed-insights": "^1.3.1",
+    "firebase": "^12.6.0",
+    "ioredis": "^5.8.2",
+    "keen-slider": "^6.8.6",
+    "lucide-react": "^0.544.0",
+    "next": "^15.5.9",
+    "pnpm": "^10.25.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "react-icons": "^5.5.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.18",
+    "@types/node": "^20.19.27",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "tailwindcss": "^4.1.18",
+    "typescript": "^5.9.3"
+  }
+}

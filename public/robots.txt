@@ -1,0 +1,24 @@
+User-agent: *
+Allow: /
+
+# Allow crawling of main content pages
+Allow: /novel/
+Allow: /chapter/
+Allow: /about
+Allow: /contact
+Allow: /privacy
+Allow: /terms
+Allow: /recent
+Allow: /top-rated
+Allow: /rankings
+
+# Disallow admin and API routes
+Disallow: /admin/
+Disallow: /api/
+Disallow: /profile/
+
+# Sitemap location
+Sitemap: https://chillynovels.com/sitemap.xml
+
+# Crawl delay to be respectful
+Crawl-delay: 1

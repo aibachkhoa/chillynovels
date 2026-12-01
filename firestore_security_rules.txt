@@ -1,0 +1,72 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace with your admin email(s) before deploying these rules.
+    function isAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in ['admin@example.com'];
+    }
+
+    match /novels/{novelId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+      match /sections/{sectionId} {
+        allow read: if true;
+        allow create, update, delete: if isAdmin();
+        
+        match /chapters/{chapterId} {
+          allow read: if true;
+          allow create, update, delete: if isAdmin();
+        }
+      }
+    }
+
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+      match /readingProgress/{document} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+      match /bookmarks/{document} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+    match /ratings/{ratingId} {
+      allow read: if true;
+      allow create: if request.auth != null && 
+                       request.auth.uid == request.resource.data.userId;
+      allow update: if request.auth != null && 
+                       request.auth.uid == resource.data.userId;
+      allow delete: if request.auth != null && 
+                       request.auth.uid == resource.data.userId;
+    }
+
+    // Rating statistics - readable by all, writable by authenticated users
+    match /ratingStats/{novelId} {
+      allow read: if true; // Anyone can read rating stats
+      allow write: if request.auth != null; // Only authenticated users can update stats
+    }
+
+    match /comments/{commentId} {
+      allow read: if true;
+      allow create: if request.auth != null && 
+                       request.auth.uid == request.resource.data.user_id;
+      allow update: if request.auth != null && 
+                       request.auth.uid == resource.data.user_id;
+      allow delete: if request.auth != null && 
+                       request.auth.uid == resource.data.user_id;
+    }
+
+    match /commentLikes/{likeId} {
+      allow read: if true;
+      allow create: if request.auth != null &&
+                       request.auth.uid == request.resource.data.user_id;
+      allow update, delete: if request.auth != null &&
+                               request.auth.uid == resource.data.user_id;
+    }
+    match /genres/{genreId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}
