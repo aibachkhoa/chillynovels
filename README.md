@@ -14,6 +14,10 @@ pnpm dev
 
 Admin pages (`/admin/novels`) and the write APIs (`/api/upload/image`, `POST /api/content-edit/[hash]`) are restricted to the emails listed in `ADMIN_EMAILS` / `NEXT_PUBLIC_ADMIN_EMAILS`. The server verifies the caller's Firebase ID token on every write request.
 
+### Ratings
+
+Ratings are submitted through `POST /api/ratings` and removed through `DELETE /api/ratings?novelId=...`. The server verifies the caller's Firebase ID token, writes the rating with the Admin SDK, and recomputes `ratingStats/{novelId}` from all ratings of the novel. Clients cannot write `ratings` or `ratingStats` directly. This requires `FIREBASE_SERVICE_ACCOUNT_KEY`.
+
 ### Firestore rules
 
 `firestore_security_rules.txt` is a reference copy of the security rules. Replace `admin@example.com` with your admin email(s) before deploying it to Firebase.

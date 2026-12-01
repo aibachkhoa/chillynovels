@@ -1,19 +1,17 @@
 // Rating service for Firebase Firestore
-import { 
-  doc, 
-  setDoc, 
-  getDoc, 
-  collection, 
-  query, 
-  where, 
+// Reads go directly to Firestore; writes go through /api/ratings so that
+// rating statistics are computed on the server and cannot be forged.
+import {
+  doc,
+  getDoc,
+  collection,
+  query,
+  where,
   getDocs,
   orderBy,
   limit,
-  serverTimestamp,
-  runTransaction,
-  increment
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { Rating, RatingStats } from '../models/novel';
 
 class RatingService {
@@ -80,10 +78,43 @@ class RatingService {
     }
   }
 
-  // Submit or update user's rating for a novel
+  // Authenticated call to the ratings API
+  private async callRatingsApi(method: 'POST' | 'DELETE', init: { body?: unknown; novelId?: string }): Promise<void> {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Not signed in');
+    const idToken = await currentUser.getIdToken();
+    const url = method === 'DELETE'
+      ? `/api/ratings?novelId=${encodeURIComponent(init.novelId || '')}`
+      : '/api/ratings';
+    const res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'Rating request failed');
+    }
+  }
+
+  private removeLocalRating(userId: string, novelId: string): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const ratings = this.getLocalRatings();
+      delete ratings[`${userId}_${novelId}`];
+      localStorage.setItem(this.RATINGS_KEY, JSON.stringify(ratings));
+    } catch (error) {
+      // ignore
+    }
+  }
+
+  // Submit or update user's rating for a novel (server computes stats)
   async submitRating(
-    userId: string, 
-    novelId: string, 
+    userId: string,
+    novelId: string,
     novelTitle: string,
     rating: number,
     comment?: string
@@ -99,123 +130,16 @@ class RatingService {
       throw new Error('Comment must be less than 500 characters');
     }
 
-    // Prepare rating data
-    const ratingData = {
+    await this.callRatingsApi('POST', { body: { novelId, rating, comment: comment || '' } });
+
+    // Keep the local cache in sync for fast reads
+    this.saveLocalRating(userId, novelId, {
       userId,
       novelId,
       novelTitle,
       rating,
       comment: comment || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-    // Try Firebase first, fallback to localStorage
-    if (!this.isFirebaseConfigured()) {
-      this.saveLocalRating(userId, novelId, ratingData);
-      return;
-    }
-
-    try {
-      const ratingRef = doc(db, 'ratings', `${userId}_${novelId}`);
-      const existingRating = await getDoc(ratingRef);
-      
-      const ratingData: Partial<Rating> = {
-        userId,
-        novelId,
-        novelTitle,
-        rating,
-        comment: comment || '',
-        updatedAt: serverTimestamp(),
-      };
-
-      if (!existingRating.exists()) {
-        ratingData.createdAt = serverTimestamp();
-      }
-
-      // Use transaction to update rating and stats atomically
-      await runTransaction(db, async (transaction) => {
-        const statsRef = doc(db, 'ratingStats', novelId);
-        const statsDoc = await transaction.get(statsRef);
-        
-        // Update individual rating
-        transaction.set(ratingRef, ratingData);
-        
-        // Update rating statistics
-        if (existingRating.exists()) {
-          // Update existing rating - need to adjust stats
-          const oldRating = existingRating.data().rating;
-          
-          if (statsDoc.exists()) {
-            const stats = statsDoc.data();
-            const distribution = stats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-            
-            // Remove old rating from distribution
-            distribution[oldRating as keyof typeof distribution] = Math.max(0, (distribution[oldRating as keyof typeof distribution] || 0) - 1);
-            // Add new rating to distribution
-            distribution[rating as keyof typeof distribution] = (distribution[rating as keyof typeof distribution] || 0) + 1;
-            
-            const totalRatings = stats.totalRatings || 0;
-            const currentSum = (stats.averageRating || 0) * totalRatings;
-            const newSum = currentSum - oldRating + rating;
-            const newAverage = totalRatings > 0 ? newSum / totalRatings : rating;
-            
-            transaction.update(statsRef, {
-              averageRating: newAverage,
-              ratingDistribution: distribution,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } else {
-          // New rating
-          if (statsDoc.exists()) {
-            const stats = statsDoc.data();
-            const distribution = stats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-            distribution[rating as keyof typeof distribution] = (distribution[rating as keyof typeof distribution] || 0) + 1;
-            
-            const totalRatings = (stats.totalRatings || 0) + 1;
-            const currentSum = (stats.averageRating || 0) * (totalRatings - 1);
-            const newSum = currentSum + rating;
-            const newAverage = newSum / totalRatings;
-            
-            transaction.update(statsRef, {
-              averageRating: newAverage,
-              totalRatings: totalRatings,
-              ratingDistribution: distribution,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            // First rating for this novel
-            const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-            distribution[rating as keyof typeof distribution] = 1;
-            
-            transaction.set(statsRef, {
-              novelId,
-              averageRating: rating,
-              totalRatings: 1,
-              ratingDistribution: distribution,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      });
-      
-    } catch (error: any) {
-      // Check if it's a Firebase permission error
-      if (error?.code === 'permission-denied' || error?.message?.includes('Missing or insufficient permissions')) {
-        this.saveLocalRating(userId, novelId, ratingData);
-        return;
-      }
-
-      // Other Firebase errors - also fallback to localStorage
-      if (error?.code?.startsWith('auth/') || error?.code?.startsWith('firestore/')) {
-        this.saveLocalRating(userId, novelId, ratingData);
-        return;
-      }
-      
-      throw error;
-    }
+    });
   }
 
   // Get user's rating for a specific novel
@@ -301,19 +225,11 @@ class RatingService {
 
   // Get rating statistics for a novel
   async getRatingStats(novelId: string): Promise<RatingStats | null> {
+    if (!this.isFirebaseConfigured()) {
+      return this.calculateLocalStats(novelId);
+    }
     try {
-      // Always calculate from localStorage first (more reliable and faster)
-      const localStats = this.calculateLocalStats(novelId);
-      
-      // If we have local data or Firebase isn't configured, return local stats
-      if (localStats.totalRatings > 0 || !this.isFirebaseConfigured()) {
-        return localStats;
-      }
-
-      // Only try Firebase if no local data and Firebase is configured
-      const statsRef = doc(db, 'ratingStats', novelId);
-      const statsDoc = await getDoc(statsRef);
-      
+      const statsDoc = await getDoc(doc(db, 'ratingStats', novelId));
       if (statsDoc.exists()) {
         const data = statsDoc.data();
         return {
@@ -322,11 +238,8 @@ class RatingService {
           ratingDistribution: data.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
         };
       }
-      
-      return localStats; // Return empty local stats if Firebase has no data
+      return { averageRating: 0, totalRatings: 0, ratingDistribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } };
     } catch (error: any) {
-      
-      // Always fallback to localStorage calculation
       return this.calculateLocalStats(novelId);
     }
   }
@@ -421,57 +334,10 @@ class RatingService {
     }
   }
 
-  // Delete user's rating
+  // Delete user's rating (server recomputes stats)
   async deleteRating(userId: string, novelId: string): Promise<void> {
-    try {
-      const ratingRef = doc(db, 'ratings', `${userId}_${novelId}`);
-      const existingRating = await getDoc(ratingRef);
-      
-      if (!existingRating.exists()) return;
-      
-      const rating = existingRating.data().rating;
-      
-      await runTransaction(db, async (transaction) => {
-        const statsRef = doc(db, 'ratingStats', novelId);
-        const statsDoc = await transaction.get(statsRef);
-        
-        // Delete the rating
-        transaction.delete(ratingRef);
-        
-        // Update statistics
-        if (statsDoc.exists()) {
-          const stats = statsDoc.data();
-          const distribution = stats.ratingDistribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-          
-          // Remove rating from distribution
-          distribution[rating as keyof typeof distribution] = Math.max(0, (distribution[rating as keyof typeof distribution] || 0) - 1);
-          
-          const totalRatings = Math.max(0, (stats.totalRatings || 0) - 1);
-          
-          if (totalRatings === 0) {
-            transaction.update(statsRef, {
-              averageRating: 0,
-              totalRatings: 0,
-              ratingDistribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            const currentSum = (stats.averageRating || 0) * (totalRatings + 1);
-            const newSum = currentSum - rating;
-            const newAverage = newSum / totalRatings;
-            
-            transaction.update(statsRef, {
-              averageRating: newAverage,
-              totalRatings: totalRatings,
-              ratingDistribution: distribution,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      });
-    } catch (error) {
-      throw error;
-    }
+    await this.callRatingsApi('DELETE', { novelId });
+    this.removeLocalRating(userId, novelId);
   }
 
   // Format rating display

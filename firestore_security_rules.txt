@@ -31,20 +31,15 @@ service cloud.firestore {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
     }
+    // Ratings and their statistics are written only by the server (/api/ratings, Admin SDK)
     match /ratings/{ratingId} {
       allow read: if true;
-      allow create: if request.auth != null && 
-                       request.auth.uid == request.resource.data.userId;
-      allow update: if request.auth != null && 
-                       request.auth.uid == resource.data.userId;
-      allow delete: if request.auth != null && 
-                       request.auth.uid == resource.data.userId;
+      allow write: if false;
     }
 
-    // Rating statistics - readable by all, writable by authenticated users
     match /ratingStats/{novelId} {
-      allow read: if true; // Anyone can read rating stats
-      allow write: if request.auth != null; // Only authenticated users can update stats
+      allow read: if true;
+      allow write: if false;
     }
 
     match /comments/{commentId} {
